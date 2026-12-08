@@ -1,4 +1,7 @@
 # Pull Request Task 4
+
+Anna Piasta 347429
+
 Badana aplikacja: **Java** (`spring-thymeleaf-crud-example`, Spring Boot).
 
 ---
@@ -172,7 +175,7 @@ Dodano plik `.github/workflows/security-scan.yml`. Workflow uruchamia się przy 
 
 ## Wynik
 
-Link do wykonanego joba: **TODO — wkleić link z zakładki Actions**
+Link do wykonanego joba: https://github.com/Anka3000/task4/actions/runs/48160371456/job/147818261759
 
 ---
 
@@ -217,7 +220,7 @@ Odpowiedź aplikacji rzeczywiście nie zawiera żadnych nagłówków bezpieczeń
 ZAP w trybie baseline wykonuje tylko skan **pasywny** — analizuje odpowiedzi, ale nie wysyła ataków. Dlatego dodatkowo sprawdzono ręcznie podatności wskazane wcześniej:
 
 - **Stored XSS — potwierdzony.** Dodanie studenta z imieniem `<img src=x onerror=alert(1)>` (żądanie POST na `/students/new`) powoduje, że na liście studentów pojawia się niezescapowany kod HTML: `<td><img src=x onerror=alert(1)></td>`. Skrypt wykonuje się u każdego, kto otworzy `/students`. Przyczyna: `th:utext` w `templates/students.html`.
-- **Brak ochrony CSRF — potwierdzony.** To samo żądanie POST zostało przyjęte bez żadnego tokenu (odpowiedź `302`). Dodatkowo usuwanie studenta odbywa się zwykłym żądaniem `GET /students/{id}/delete`, więc wystarczy, że zalogowany użytkownik wejdzie na spreparowany link lub stronę z obrazkiem wskazującym ten adres.
+- **Brak ochrony CSRF — potwierdzony.** To samo żądanie POST zostało przyjęte bez żadnego tokenu (odpowiedź `302`). Dodatkowo usuwanie studenta odbywa się zwykłym żądaniem `GET /students/{id}/delete`, więc wystarczy, że użytkownik aplikacji wejdzie na spreparowany link lub stronę z obrazkiem wskazującym ten adres.
 
 ## Porównanie DAST z SAST i SCA
 
