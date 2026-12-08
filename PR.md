@@ -173,3 +173,77 @@ Dodano plik `.github/workflows/security-scan.yml`. Workflow uruchamia się przy 
 ## Wynik
 
 Link do wykonanego joba: **TODO — wkleić link z zakładki Actions**
+
+---
+
+# Zadanie 4 (obowiązkowe) — uruchomienie aplikacji i DAST z OWASP ZAP
+
+Celem zadania jest weryfikacja bezpieczeństwa działającej aplikacji narzędziem OWASP ZAP i porównanie wyników DAST z wynikami SAST (Semgrep) i SCA (Trivy).
+
+## Uruchomienie
+
+Aplikacja uruchomiona z obrazu z zadania 1, dostępna pod `http://localhost:8080`:
+
+```
+docker run -d -p 8080:8080 myapp:latest
+```
+
+Skan ZAP w trybie baseline (wersja dla PowerShella, raport zapisywany do katalogu `zap`):
+
+```
+docker run --rm -v "${PWD}\zap:/zap/wrk/:rw" -t zaproxy/zap-stable zap-baseline.py -t http://host.docker.internal:8080 -r zap_report.html -J zap_report.json
+```
+
+ZAP przeszukał aplikację (`/`, `/students`, `/students/new`, `/students/{id}`) i zakończył skan wynikiem: **0 FAIL, 11 WARN, 57 PASS**.
+
+## Wyniki ZAP
+
+| Ryzyko | Alert | CWE | Wystąpienia |
+|---|---|---|---|
+| Medium | Missing Anti-clickjacking Header (brak `X-Frame-Options` / `frame-ancestors`) | 1021 | 5 |
+| Medium | Content Security Policy (CSP) Header Not Set | 693 | 5 |
+| Medium | Absence of Anti-CSRF Tokens (formularze dodawania i edycji studenta) | 352 | 2 |
+| Medium | Session ID in URL Rewrite (`;jsessionid=...` w adresie URL) | 598 | 1 |
+| Low | X-Content-Type-Options Header Missing | 693 | 5 |
+| Low | Permissions Policy Header Not Set | 693 | 5 |
+| Low | Cross-Origin-Embedder/Opener/Resource-Policy Header Missing | 693 | 15 |
+| Low | Cookie without SameSite Attribute (`JSESSIONID`) | 1275 | 1 |
+| Informational | Session Management Response Identified, Storable/Non-Storable Content, Modern Web Application | — | 10 |
+
+Odpowiedź aplikacji rzeczywiście nie zawiera żadnych nagłówków bezpieczeństwa — serwer zwraca jedynie `Content-Type`, `Content-Language`, `Date` i nagłówki połączenia.
+
+## Weryfikacja ręczna
+
+ZAP w trybie baseline wykonuje tylko skan **pasywny** — analizuje odpowiedzi, ale nie wysyła ataków. Dlatego dodatkowo sprawdzono ręcznie podatności wskazane wcześniej:
+
+- **Stored XSS — potwierdzony.** Dodanie studenta z imieniem `<img src=x onerror=alert(1)>` (żądanie POST na `/students/new`) powoduje, że na liście studentów pojawia się niezescapowany kod HTML: `<td><img src=x onerror=alert(1)></td>`. Skrypt wykonuje się u każdego, kto otworzy `/students`. Przyczyna: `th:utext` w `templates/students.html`.
+- **Brak ochrony CSRF — potwierdzony.** To samo żądanie POST zostało przyjęte bez żadnego tokenu (odpowiedź `302`). Dodatkowo usuwanie studenta odbywa się zwykłym żądaniem `GET /students/{id}/delete`, więc wystarczy, że zalogowany użytkownik wejdzie na spreparowany link lub stronę z obrazkiem wskazującym ten adres.
+
+## Porównanie DAST z SAST i SCA
+
+| Podatność | ZAP (DAST) | Semgrep (SAST) | Trivy (SCA) |
+|---|---|---|---|
+| Brak nagłówków bezpieczeństwa (CSP, X-Frame-Options, X-Content-Type-Options i inne) | **tak** | nie | nie |
+| Brak tokenów anti-CSRF w formularzach | **tak** | nie | nie |
+| Identyfikator sesji w URL, ciasteczko bez `SameSite` | **tak** | nie | nie |
+| Stored XSS przez `th:utext` | nie (tylko ręcznie) | nie | nie |
+| Znane CVE w bibliotekach (Spring4Shell, H2, Tomcat, Thymeleaf…) | nie | nie | **tak** |
+| Kontener uruchamiany jako `root` (brak `USER`) | nie | **tak** | nie |
+| Hasło zapisane w `application.properties` | nie | nie | nie (tylko ręcznie) |
+
+### Podatności wykryte przez DAST, a niewykryte przez SAST/SCA
+
+ZAP wykrył problemy **konfiguracji działającej aplikacji**: brak nagłówków bezpieczeństwa HTTP, brak ochrony CSRF, przekazywanie identyfikatora sesji w adresie URL oraz ciasteczko sesyjne bez atrybutu `SameSite`.
+
+### Dlaczego wyniki się różnią
+
+- **Tych problemów nie ma w kodzie jako konkretnej linii.** Brak nagłówka czy tokenu CSRF to *brak* kodu (np. brak Spring Security i jego konfiguracji), a nie błędny wzorzec, który SAST mógłby dopasować. Nagłówki i ciasteczka powstają dopiero w czasie działania — ustawia je osadzony Tomcat i Spring Boot na podstawie konfiguracji domyślnej. DAST widzi rzeczywiste odpowiedzi HTTP, więc wykrywa je od razu.
+- **SCA (Trivy) sprawdza tylko wersje komponentów** i porównuje je z bazą znanych CVE. Nie analizuje, jak aplikacja jest skonfigurowana ani jak się zachowuje. Z kolei DAST nie widzi wersji bibliotek, dlatego nie wykrył żadnej z 22 krytycznych podatności znalezionych przez Trivy — nawet Spring4Shell, który dotyczy tej aplikacji.
+- **SAST (Semgrep) widzi kod, ale nie środowisko uruchomieniowe** i zna tylko wzorce, dla których ma reguły. Wykrył brak `USER` w Dockerfile, czego DAST nie ma szans zobaczyć z zewnątrz.
+- **Skan baseline ZAP jest pasywny**, więc nie wykrył stored XSS. Do tego potrzebny jest skan aktywny (`zap-full-scan.py`), który wysyła payloady do formularzy, albo test ręczny. XSS nie wykrył też Semgrep, bo darmowe reguły nie obejmują `th:utext` w szablonach Thymeleaf.
+
+### Wnioski
+
+Każde z narzędzi pokrywa inną warstwę: SCA — zależności, SAST — kod źródłowy i konfigurację budowania, DAST — zachowanie działającej aplikacji. Żadne z nich osobno nie daje pełnego obrazu, a najpoważniejsza podatność logiki aplikacji (stored XSS) została potwierdzona dopiero ręcznie. Dlatego w procesie CI/CD warto łączyć wszystkie trzy rodzaje testów i uzupełniać je ręcznym przeglądem.
+
+Zalecane poprawki wynikające z DAST: dodanie Spring Security (tokeny CSRF, nagłówki bezpieczeństwa), ustawienie `server.servlet.session.tracking-modes=cookie` oraz atrybutu `SameSite` dla ciasteczka sesyjnego, zamiana usuwania przez `GET` na `POST`, a także zamiana `th:utext` na `th:text`.
